@@ -214,6 +214,7 @@ body{font-family:'Noto Sans TC',sans-serif;background:var(--bg);color:var(--text
       <div class="sub-tabs">
         <button class="sub-tab active" id="tt-fee" onclick="setTT('fee')">💳 隊費</button>
         <button class="sub-tab" id="tt-gear" onclick="setTT('gear')">🧾 裝備款</button>
+        <button class="sub-tab" id="tt-recon" onclick="setTT('recon')">🔎 待對帳</button>
         <button class="sub-tab" id="tt-txn" onclick="setTT('txn')">📊 收支</button>
         <button class="sub-tab" id="tt-report" onclick="setTT('report')">📋 報表</button>
       </div>
@@ -1092,7 +1093,7 @@ function calcAge(b){if(!b)return null;const[y,m,d]=b.split('-').map(Number);cons
 function bdaySorted(){return members.filter(x=>bdayThisMonth(x.birthday)).sort((a,b)=>parseInt(a.birthday.split('-')[2])-parseInt(b.birthday.split('-')[2])||a.name.localeCompare(b.name,'zh-Hant'));}
 function bdayThisMonth(b){return b&&parseInt(b.split('-')[1])===new Date().getMonth()+1;}
 function fmtBday(b){if(!b)return'';const[y,m,d]=b.split('-');return`${y}/${parseInt(m)}/${parseInt(d)}`;}
-function todayISO(){return new Date().toISOString().slice(0,10);}
+function todayISO(){const n=new Date();return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`;} // 用當地日期，凌晨不會變成前一天
 
 // ─── Cloud ────────────────────────────────────────────────────────
 function toData(){return{members,fees,gearOrders,transactions,gearPrices,gearCatalog,gearMedia,colorsL:getColorsL(),feeAmt,charterAgreed,docs,docAgreed,secDone,photos,stock:window._stock||{},pubGear:window._pubGear||[],ts:Date.now()};}
@@ -1753,10 +1754,11 @@ function copyBankAcc(){
 function quickConfirmFee(name, period, last5){
   const key=`${name}__${period}`;
   const f0=fees[key]||{};
-  fees[key]={paid:true, amount:feeAmt, last5:last5, date:f0.pendingTransferDate||todayISO(), transferDate:f0.pendingTransferDate||todayISO()};
+  const amt=f0.amount||feeAmt; // 以送出登記當時的金額為準
+  fees[key]={paid:true, amount:amt, last5:last5, date:f0.pendingTransferDate||todayISO(), transferDate:f0.pendingTransferDate||todayISO()};
   // 同步收支
   const tid=`fee__${key}`;
-  const obj={id:tid,type:'income',cat:'隊費',desc:name,amount:feeAmt,date:todayISO(),period:curPeriod()};
+  const obj={id:tid,type:'income',cat:'隊費',desc:name,amount:amt,date:todayISO(),period:curPeriod()};
   const ei=transactions.findIndex(t=>t.id===tid);
   if(ei>=0)transactions[ei]=obj; else transactions.push(obj);
   save(); renderTreasurer(); toast(`✅ ${name} 已確認繳費`);
@@ -3295,12 +3297,13 @@ function delMem(i){if(!confirm(`確定刪除「${members[i].name}」？`))return
 // ══════════════════════════════════════════════════════════════════
 // ─── 總務 ────────────────────────────────────────────────────────
 // ══════════════════════════════════════════════════════════════════
-function setTT(t){curTT=t;['fee','gear','txn','report'].forEach(k=>document.getElementById('tt-'+k).classList.toggle('active',k===t));renderTreasurer();}
+function setTT(t){curTT=t;['fee','gear','recon','txn','report'].forEach(k=>document.getElementById('tt-'+k).classList.toggle('active',k===t));renderTreasurer();}
 function renderTreasurer(){
   _bodyDirty=false;
   const el=document.getElementById('treasurer-body');
   if(curTT==='fee')el.innerHTML=renderFee();
   if(curTT==='gear')el.innerHTML=renderGearAcc();
+  if(curTT==='recon')el.innerHTML=renderRecon();
   if(curTT==='txn')el.innerHTML=renderTxn();
   if(curTT==='report')el.innerHTML=renderReport();
 }
@@ -3443,6 +3446,193 @@ function saveGearCfm(){
     _gearIncome(_curGearId);
   }
   save();document.getElementById('gearCfmModal').style.display='none';renderTreasurer();toast('✅ 已確認');
+}
+
+// ─── 待對帳：隊費＋裝備款的待確認，依轉帳日期分組 ─────────────────
+let _rcSel={};   // {收支id:勾選當時的內容}；內容有變就自動取消勾選
+let _rcG=[],_rcD=[],_rcDone=[]; // 畫面上的各組（按鈕用編號對應，不把姓名放進按鈕）
+let _rcLast=[];  // 剛剛這一批確認的收支 id
+let _rcBusy=false;
+const _rcItems=o=>(o.items||[]).map(i=>`${i.type}${i.color?'・'+i.color:''}${i.size?'('+i.size+')':''}×${i.qty}`).join('、');
+const _rcSum=a=>a.reduce((t,x)=>t+x.amt,0);
+const _rcMoney=n=>'$'+n.toLocaleString();
+function _rcFee(k,f,paid){
+  const [name,p]=k.split('__');
+  return {tid:'fee__'+k,kind:'fee',k,name,label:'隊費 '+(p||'').replace('-',' '),amt:f.amount||feeAmt,
+    l5:String((paid?f.last5:f.pendingLast5)||''),date:(paid?(f.transferDate||f.date):f.pendingTransferDate)||''};
+}
+function _rcGear(id,o,paid){
+  return {tid:'gear__'+id,kind:'gear',k:id,name:o.name||'',label:_rcItems(o)||'裝備',amt:gTotal(o),
+    l5:String((paid&&o.cfmLast5)||o.last5||o.pendingLast5||''),date:o.transferDate||'',od:o.date||''};
+}
+function rcPending(){
+  const a=[];
+  Object.keys(fees).forEach(k=>{const f=fees[k];if(f&&!f.paid&&f.pendingLast5)a.push(_rcFee(k,f));});
+  Object.keys(gearOrders).forEach(id=>{const o=gearOrders[id];if(o&&o.status==='pending')a.push(_rcGear(id,o));});
+  a.forEach(x=>{
+    x.sig=[x.name,x.amt,x.l5,x.date,x.label].join('|');
+    const t=transactions.find(t=>t.id===x.tid);if(t)x.was=t.amount||0; // 之前確認過、隊員又更正的
+  });
+  return a;
+}
+// 同一人、同一組後5碼、同一天的合成一筆；沒填後5碼的各自獨立
+function rcGroup(list){
+  const m=new Map();
+  list.forEach(x=>{const k=x.l5?[x.name,x.l5,x.date].join('|'):x.tid;if(!m.has(k))m.set(k,{name:x.name,l5:x.l5,date:x.date,items:[]});m.get(k).items.push(x);});
+  return [...m.values()];
+}
+function rcConfirmed(){
+  const lim=Date.now()-30*86400000,a=[];
+  transactions.forEach(t=>{
+    const at=t.cfm||Date.parse(t.date||'')||0;if(at<lim)return;
+    let x=null;const id=String(t.id||'');
+    if(id.startsWith('fee__')){const k=id.slice(5),f=fees[k];if(f&&f.paid)x=_rcFee(k,f,true);}
+    else if(id.startsWith('gear__')){const k=id.slice(6),o=gearOrders[k];if(o&&_oPaid(o))x=_rcGear(k,o,true);}
+    if(x){x.amt=t.amount||0;x.at=at;a.push(x);}
+  });
+  return a.sort((p,q)=>q.at-p.at);
+}
+const _rcDay=d=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return d||'未填轉帳日期';const [y,m,dd]=d.split('-').map(Number);return `${y}/${m}/${dd}（${WEEKDAYS[new Date(y,m-1,dd).getDay()]}）`;};
+const _rcOn=x=>_rcSel[x.tid]===x.sig;
+const _rcBox=(on,part,fn,dis,lbl)=>`<input type="checkbox" aria-label="${lbl}" ${on?'checked':''} ${part?'data-part="1"':''} ${dis?'disabled':''} onclick="event.stopPropagation()" onchange="${fn}" style="width:22px;height:22px;flex-shrink:0;accent-color:var(--accent);cursor:pointer;margin:0">`;
+const _rcLbl=x=>(x.kind==='fee'?'💳 ':'🧾 ')+afEsc(x.label);
+function _rcNote(x){
+  let h='';
+  if(x.was!==undefined)h+=`<div style="font-size:11px;color:var(--orange);font-weight:700">更正過，先前已入帳 ${_rcMoney(x.was)}，確認後改記 ${_rcMoney(x.amt)}</div>`;
+  if(!members.some(m=>m.name===x.name))h+=`<div style="font-size:11px;color:var(--red)">名單上沒有這個姓名</div>`;
+  return h;
+}
+function _rcRow(g){
+  const i=_rcG.push(g)-1,sel=g.items.filter(_rcOn).length,all=sel===g.items.length,multi=g.items.length>1;
+  const gid='rc_'+[g.name,g.l5,g.date].join('|'),open=multi&&_uiOpen[gid];g.gid=gid;
+  let h=`<div style="border-top:1px solid var(--border);padding:10px 12px${sel?';background:rgba(63,143,136,.07)':''}">
+    <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
+      ${_rcBox(all,sel&&!all,`rcTog(${i})`,!g.l5,'選取 '+afEsc(g.name))}
+      <div style="flex:1;min-width:0">
+        <div style="font-size:15px;font-weight:700">${afEsc(g.name)}</div>
+        <div style="font-size:12px;color:var(--text2);line-height:1.5;overflow-wrap:anywhere">${multi?`共 ${g.items.length} 項加總`:_rcLbl(g.items[0])}</div>
+        ${multi?'':_rcNote(g.items[0])}
+        ${g.date?'':`<div style="font-size:11px;color:var(--text3)">${g.items[0].od?'訂購日 '+afEsc(g.items[0].od):'沒有轉帳日期'}</div>`}
+      </div>
+      <div style="text-align:right;flex-shrink:0">
+        <div style="font-size:16px;font-weight:900;color:var(--accent)">${_rcMoney(_rcSum(g.items))}</div>
+        ${g.l5?`<span class="last5-badge" style="font-size:14px;font-weight:700;color:var(--text)">${afEsc(g.l5)}</span>`:`<span style="font-size:11px;color:var(--red);font-weight:700">未填後5碼</span>`}
+      </div>
+    </label>
+    ${g.l5?'':`<div style="font-size:11px;color:var(--red);margin:4px 0 0 32px">請到「裝備款」補後5碼後確認</div>`}
+    ${multi?`<button onclick="rcOpen(${i})" style="margin:4px 0 0 32px;background:none;border:none;color:var(--accent);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;padding:6px 0">${open?'▲ 收起明細':'▼ 看明細'}</button>`:''}`;
+  if(open)h+=g.items.map((x,j)=>`<label style="display:flex;align-items:center;gap:10px;margin-left:32px;padding:8px 0;border-top:1px dashed var(--border);cursor:pointer">
+      ${_rcBox(_rcOn(x),false,`rcTog(${i},${j})`,false,'選取 '+afEsc(x.label))}
+      <div style="flex:1;min-width:0;font-size:12px;color:var(--text2);overflow-wrap:anywhere">${_rcLbl(x)}${_rcNote(x)}</div>
+      <div style="font-size:13px;font-weight:700;color:var(--accent)">${_rcMoney(x.amt)}</div></label>`).join('');
+  return h+'</div>';
+}
+function renderRecon(){
+  const pend=rcPending();_rcG=[];_rcD=[];
+  Object.keys(_rcSel).forEach(t=>{if(!pend.some(x=>x.tid===t&&_rcOn(x)))delete _rcSel[t];});
+  const days={};pend.forEach(x=>{(days[x.date]=days[x.date]||[]).push(x);});
+  const sel=pend.filter(_rcOn);
+  let h=`<div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+    <button onclick="refreshData()" style="background:var(--bg3);border:1.5px solid var(--border);border-radius:7px;padding:5px 12px;font-size:11px;font-weight:700;cursor:pointer;color:var(--text2);font-family:inherit">🔄 重新整理</button>
+  </div>
+  <div class="sum-grid">
+    <div class="sum-box"><div class="sum-n pend">${rcGroup(pend).length}</div><div class="sum-l">待對帳筆數</div></div>
+    <div class="sum-box"><div class="sum-n pend">${_rcMoney(_rcSum(pend))}</div><div class="sum-l">待對帳金額</div></div>
+  </div>`;
+  const last=rcConfirmed().filter(x=>_rcLast.includes(x.tid));
+  if(last.length)h+=`<div style="display:flex;align-items:center;gap:8px;background:var(--green-bg);border:1.5px solid var(--green-bd);border-radius:10px;padding:10px 12px;margin-bottom:10px">
+    <div style="flex:1;font-size:13px;font-weight:700;color:var(--green)">✅ 剛確認 ${rcGroup(last).length} 筆，${_rcMoney(_rcSum(last))}</div>
+    <button onclick="rcUndo(-1)" style="background:#fff;border:1.5px solid var(--border);color:var(--text2);padding:8px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit">按錯，全部退回</button></div>`;
+  if(!pend.length)h+=`<div class="card" style="text-align:center;color:var(--text2);padding:24px;font-size:13px">目前沒有待對帳的款項</div>`;
+  // 日期新的在前，和銀行明細順序一致；沒填日期的放最後
+  h+=Object.keys(days).sort((a,b)=>!a-!b||b.localeCompare(a)).map(d=>{
+    const gs=rcGroup(days[d]).sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant')||a.l5.localeCompare(b.l5));
+    const ok=days[d].filter(x=>x.l5),n=ok.filter(_rcOn).length,i=_rcD.push(d)-1;
+    return `<div style="border:1.5px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:10px;background:#fff">
+      <label style="display:flex;align-items:center;gap:10px;padding:11px 12px;background:rgba(63,143,136,.1);cursor:pointer">
+        ${_rcBox(ok.length&&n===ok.length,n&&n<ok.length,`rcTogDay(${i})`,!ok.length,'整天全選')}
+        <div style="flex:1;font-size:14px;font-weight:700;color:var(--accent)">${afEsc(_rcDay(d))}<div style="font-size:11px;color:var(--text2);font-weight:500">${gs.length} 筆・勾選整天全選</div></div>
+        <div style="font-size:16px;font-weight:900;color:var(--accent)">${_rcMoney(_rcSum(days[d]))}</div>
+      </label>${gs.map(_rcRow).join('')}</div>`;
+  }).join('');
+  _rcDone=rcGroup(rcConfirmed());
+  if(_rcDone.length){
+    const op=!!_uiOpen['rcDone'];
+    h+=`<div style="border:1.5px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:10px;background:#fff">
+      <div onclick="togList('rcDone')" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;cursor:pointer;background:rgba(63,143,136,.05)">
+        <span style="font-size:13px;font-weight:700;color:var(--green)">✅ 近 30 天已確認　<span style="font-size:11px;color:var(--text3);font-weight:500">${_rcDone.length} 筆，按錯可退回</span></span>
+        <span id="rcDone-arrow" style="font-size:12px;color:var(--text3)">${op?'▲':'▼'}</span></div>
+      <div id="rcDone" style="display:${op?'block':'none'}">${_rcDone.map((g,i)=>`<div style="display:flex;align-items:center;gap:10px;border-top:1px solid var(--border);padding:9px 12px">
+        <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700">${afEsc(g.name)}　<span style="color:var(--accent)">${_rcMoney(_rcSum(g.items))}</span></div>
+          <div style="font-size:11px;color:var(--text2);overflow-wrap:anywhere">${g.items.map(_rcLbl).join('<br>')}</div>
+          <div style="font-size:11px;color:var(--text3)">${afEsc(_rcDay(g.date))}　後5碼 ${afEsc(g.l5||'—')}</div></div>
+        <button onclick="rcUndo(${i})" style="background:#fff;border:1.5px solid var(--border);color:var(--text2);padding:8px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;flex-shrink:0">退回</button></div>`).join('')}</div></div>`;
+  }
+  if(sel.length)h+=`<div style="height:80px"></div><div style="position:fixed;left:0;right:0;bottom:0;z-index:90;background:#fff;border-top:1.5px solid var(--border);box-shadow:0 -4px 14px rgba(18,70,70,.12);padding:10px 14px calc(10px + env(safe-area-inset-bottom))">
+    <div style="max-width:472px;margin:0 auto;display:flex;gap:8px">
+      <button onclick="_rcSel={};renderTreasurer()" style="background:var(--bg3);border:1.5px solid var(--border);border-radius:8px;padding:0 14px;font-size:13px;font-weight:700;color:var(--text2);cursor:pointer;font-family:inherit">清除</button>
+      <button onclick="rcConfirm()" style="flex:1;background:var(--green);color:#fff;border:none;border-radius:8px;padding:13px;font-size:15px;font-weight:900;cursor:pointer;font-family:inherit">確認收款 ${rcGroup(sel).length} 筆・${_rcMoney(_rcSum(sel))}</button></div></div>`;
+  setTimeout(()=>document.querySelectorAll('#treasurer-body [data-part]').forEach(e=>{e.indeterminate=true;}),0);
+  return h;
+}
+function _rcSet(list){
+  const ok=list.filter(x=>x.l5),on=!ok.every(_rcOn);
+  ok.forEach(x=>{if(on)_rcSel[x.tid]=x.sig;else delete _rcSel[x.tid];});
+  renderTreasurer();
+}
+function rcTog(i,j){const g=_rcG[i];if(g)_rcSet(j===undefined?g.items:[g.items[j]]);}
+function rcTogDay(i){_rcSet(rcPending().filter(x=>x.date===_rcD[i]));}
+function rcOpen(i){const g=_rcG[i];if(!g)return;_uiOpen[g.gid]=!_uiOpen[g.gid];renderTreasurer();}
+async function _rcRun(fn){
+  if(_rcBusy)return;_rcBusy=true;
+  try{if(await syncFresh())fn();else toast('⚠️ 連線失敗，尚未變更，請再按一次');}
+  finally{_rcBusy=false;}
+}
+// 確認前先抓雲端最新資料；勾選後被改過或別人已確認的，就先不動，請總務再核對
+function rcConfirm(){return _rcRun(()=>{
+  const want=Object.keys(_rcSel).length,list=rcPending().filter(x=>x.l5&&_rcOn(x));
+  if(!want)return;
+  if(list.length!==want){renderTreasurer();toast('⚠️ 勾選的資料剛有更動，請再核對後確認');return;}
+  list.forEach(x=>{
+    const i0=transactions.findIndex(t=>t.id===x.tid),old=i0>=0?{...transactions[i0]}:null;
+    if(x.kind==='fee'){
+      const d=x.date||todayISO();
+      fees[x.k]={paid:true,amount:x.amt,last5:x.l5,date:d,transferDate:d};
+      const t={id:x.tid,type:'income',cat:'隊費',desc:x.name,amount:x.amt,date:todayISO(),period:curPeriod()};
+      if(i0>=0)transactions[i0]=t;else transactions.push(t);
+    }else{
+      const o=gearOrders[x.k];
+      o.cfmLast5=x.l5;o.status=(o.items||[]).every(i=>i.given)?'delivered':'paid';
+      _gearIncome(x.k);
+    }
+    const t=transactions.find(t=>t.id===x.tid);t.cfm=Date.now(); // 確認時間，供退回清單排序
+    if(old){delete old.prev;delete old.cfm;t.prev=old;} // 更正前原本的入帳，退回時還原
+  });
+  _rcLast=list.map(x=>x.tid);_rcSel={};
+  save();renderTreasurer();toast(`✅ 已確認 ${rcGroup(list).length} 筆，${_rcMoney(_rcSum(list))}`);
+});}
+function rcUndo(i){
+  const ids=i<0?[..._rcLast]:((_rcDone[i]||{}).items||[]).map(x=>x.tid);
+  const now=rcConfirmed().filter(x=>ids.includes(x.tid));if(!now.length)return;
+  if(!confirm(`退回待確認：${i<0?`剛確認的 ${rcGroup(now).length} 筆`:now[0].name}，共 ${_rcMoney(_rcSum(now))}？\n自動記入的收支也會一併取消。`))return;
+  return _rcRun(()=>{
+    const list=rcConfirmed().filter(x=>ids.includes(x.tid));
+    if(!list.length){renderTreasurer();toast('這筆已經不是已確認狀態');return;}
+    list.forEach(x=>{
+      if(x.kind==='fee'){
+        const f=fees[x.k];
+        fees[x.k]={paid:false,amount:f.amount||feeAmt,last5:'',date:'',pendingLast5:x.l5,pendingTransferDate:x.date};
+      }else{
+        const o=gearOrders[x.k];
+        if(o.status==='delivered')(o.items||[]).forEach(it=>{it.given=true;}); // 已交貨的紀錄保留
+        o.status='pending';if(!o.last5)o.last5=x.l5;
+      }
+      const j=transactions.findIndex(t=>t.id===x.tid);
+      if(transactions[j].prev)transactions[j]=transactions[j].prev;else transactions.splice(j,1);
+    });
+    _rcLast=_rcLast.filter(t=>!list.some(x=>x.tid===t));
+    save();renderTreasurer();toast(`已退回 ${rcGroup(list).length} 筆，收支已同步取消`);
+  });
 }
 
 // 收支
