@@ -127,6 +127,7 @@ body{font-family:'Noto Sans TC',sans-serif;background:var(--bg);color:var(--text
 
 .sel-inp{width:100%;background:#fff;border:1.5px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--text);font-size:13px;font-family:inherit;outline:none;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2346696c' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;padding-right:32px;cursor:pointer}
 
+#phLb .lg-im{background:#e9efee}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--accent);color:#fff;padding:10px 18px;border-radius:10px;font-size:13px;z-index:300;white-space:nowrap;display:none;font-weight:600;box-shadow:var(--sh2);pointer-events:none}
 .loading-screen{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:999;gap:16px}
 .loading-spinner{width:44px;height:44px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
@@ -202,6 +203,7 @@ body{font-family:'Noto Sans TC',sans-serif;background:var(--bg);color:var(--text
         <button class="sub-tab" id="ct-charter" onclick="setCT('charter')" style="grid-column:1/3">📜 隊規・組織章程</button>
         <button class="sub-tab" id="ct-price" onclick="setCT('price')">⚙️ 裝備定價</button>
         <button class="sub-tab" id="ct-backup" onclick="setCT('backup')" style="grid-column:1/3">☁️ 備份與還原</button>
+        <button class="sub-tab" id="ct-logo" onclick="setCT('logo')">🎨 隊徽專區</button>
       </div>
       <div id="captain-body"></div>
     </div>
@@ -928,7 +930,7 @@ const FB = 'https://chestman-dragonboat-default-rtdb.asia-southeast1.firebasedat
 let _fbBase=null; // 最近一次與雲端同步的內容（只送出「與此不同」的部分，避免蓋掉別人的修改）
 let _dirty=false;
 async function fbLoad(){try{const r=await fetch(FB,{cache:'no-store',signal:AbortSignal.timeout(7000)});if(!r.ok)return null;const d=await r.json();return d&&typeof d==='object'?d:{__empty:true};}catch{return null;}}
-const _OBJ_KEYS=['fees','gearOrders','charterAgreed','docs','docAgreed','secDone','stock','gearPrices'];
+const _OBJ_KEYS=['fees','gearOrders','charterAgreed','docs','docAgreed','secDone','stock','gearPrices','photos'];
 function encKey(k){return String(k).replace(/[.$#\[\]\/%]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase().padStart(2,'0'));}
 function decKey(k){return String(k).replace(/%([0-9A-F]{2})/g,(m,h)=>String.fromCharCode(parseInt(h,16)));}
 function decObj(o){const r={};if(o&&typeof o==='object')Object.keys(o).forEach(k=>{r[decKey(k)]=o[k];});return r;}
@@ -959,8 +961,7 @@ async function _guestPatch(cur,patch){
       if(base.some(b=>JSON.stringify(b)===JSON.stringify(m)))return;
       const hit=raw.find(([,x])=>_cleanName(x.name)===m.name);
       const o=hit?{...hit[1],...m,name:hit[1].name}:{...m,isNew:true};
-      if(hit&&hit[1].nick!==undefined)o.nick=hit[1].nick;
-      if(!o.nick)delete o.nick;
+      if(hit&&hit[1].nick!==undefined)o.nick=hit[1].nick;else if(!o.nick)delete o.nick;
       out['affairs/members/'+(hit?hit[0]:next++)]=o;
     });
   }
@@ -1011,6 +1012,7 @@ let docAgreed = {};     // {name:{charter:ver,charterDate,rules:ver,rulesDate}} 
 let idKey = null;       // {kid,pub} 加密用的公開鑰匙；只有個資密碼登入後才能更換
 let secDone = {};       // {name:{i:1,p:1}} 誰填過了（不含內容）
 let memSec = {};        // {name:{i,p,k,t}} 加密後的身分證字號、電話；解鎖後才讀得到
+let photos = {};       // {name:'!代號'} 誰有比賽照片（只記代號，照片本體在鎖區 priv/sec）
 let _ig = false;
 let _uiOpen = {}; // 記錄各展開/收合清單的開關狀態，重新渲染（如自動同步）時維持原狀
 let _feeCorrecting = false; // 隊員在「已繳費」狀態下點擊更正時為 true
@@ -1093,12 +1095,12 @@ function fmtBday(b){if(!b)return'';const[y,m,d]=b.split('-');return`${y}/${parse
 function todayISO(){return new Date().toISOString().slice(0,10);}
 
 // ─── Cloud ────────────────────────────────────────────────────────
-function toData(){return{members,fees,gearOrders,transactions,gearPrices,gearCatalog,gearMedia,colorsL:getColorsL(),feeAmt,charterAgreed,docs,docAgreed,secDone,stock:window._stock||{},pubGear:window._pubGear||[],ts:Date.now()};}
+function toData(){return{members,fees,gearOrders,transactions,gearPrices,gearCatalog,gearMedia,colorsL:getColorsL(),feeAmt,charterAgreed,docs,docAgreed,secDone,photos,stock:window._stock||{},pubGear:window._pubGear||[],ts:Date.now()};}
 
 function fromData(d){
   const _docs=d.docs;d=_clean(d);d.docs=_docs;
   members=_list(d.members).map(m=>({...m,name:_cleanName(m.name),nick:_cleanName(m.nick)}));
-  secDone=decObj(d.secDone);fees=decObj(d.fees);gearOrders=decObj(d.gearOrders);
+  secDone=decObj(d.secDone);photos=decObj(d.photos);fees=decObj(d.fees);gearOrders=decObj(d.gearOrders);
   transactions=_list(d.transactions);gearPrices=d.gearPrices||{uniform:380,uniformL:350,life:950,pad:180};if(gearPrices.uniformL==null)gearPrices.uniformL=350;
   gearCatalog=d.gearCatalog||[];
   gearMedia=(d.gearMedia&&typeof d.gearMedia==='object')?d.gearMedia:{};
@@ -1479,7 +1481,7 @@ function submitGear(){
 // ══════════════════════════════════════════════════════════════════
 // ─── 隊長 ────────────────────────────────────────────────────────
 // ══════════════════════════════════════════════════════════════════
-function setCT(t){curCT=t;['orders','stock','pubgear','fee','members','bday','price','charter'].forEach(k=>{const el=document.getElementById('ct-'+k);if(el)el.classList.toggle('active',k===t);});renderCaptain();}
+function setCT(t){curCT=t;if(t==='logo'&&!_lgMsg)_lg=null;['orders','stock','pubgear','fee','members','bday','price','charter','backup','logo'].forEach(k=>{const el=document.getElementById('ct-'+k);if(el)el.classList.toggle('active',k===t);});renderCaptain();}
 // 管理／總務頁正在輸入、還沒儲存時，自動同步不要重畫畫面，否則打到一半的字會被洗掉
 let _bodyDirty=false;
 document.addEventListener('input',e=>{const t=e.target;if(t.type==='checkbox'&&!/^cl_open_/.test(t.id))return;if(t.closest&&t.closest('#captain-body,#treasurer-body'))_bodyDirty=true;});
@@ -1496,6 +1498,7 @@ function renderCaptain(){
   if(curCT==='price')el.innerHTML=renderGearPrice();
   if(curCT==='charter')el.innerHTML=renderCharter();
   if(curCT==='backup')el.innerHTML=renderBackup();
+  if(curCT==='logo')el.innerHTML=renderLogo();
 }
 function renderCharter(){
   return ['rules','charter'].map(k=>{
@@ -1575,7 +1578,7 @@ function handleAffairsFile(event){
     if(!d||(!d.members&&!d.fees&&!d.gearOrders)){ toast('檔案內容不是有效的備份資料'); event.target.value=''; return; }
     if(!confirm('匯入將覆蓋目前的隊費、裝備款、收支等所有資料，確定要匯入嗎？')){ event.target.value=''; return; }
     if(!d.docs){d.docs=docs;d.docAgreed=docAgreed;} // 舊備份沒有隊規／章程，保留目前的
-    d.secDone=secDone; // 個資另外存放，不受還原影響
+    d.secDone=secDone;d.photos=photos; // 個資和照片另外存放，不受還原影響
     fromData(d);
     save();
     toast('✅ 匯入成功！已同步到雲端');
@@ -1593,7 +1596,7 @@ function doAffairsImport(){
   if(!d||(!d.members&&!d.fees&&!d.gearOrders)){toast('格式錯誤，請重新匯出');return;}
   if(!confirm('匯入將覆蓋目前的隊費、裝備款、收支等所有資料，確定要匯入嗎？'))return;
   if(!d.docs){d.docs=docs;d.docAgreed=docAgreed;} // 舊備份沒有隊規／章程，保留目前的
-    d.secDone=secDone; // 個資另外存放，不受還原影響
+    d.secDone=secDone;d.photos=photos; // 個資和照片另外存放，不受還原影響
   fromData(d);
   save();
   toast('✅ 匯入成功！已同步到雲端');
@@ -2346,7 +2349,7 @@ function renderMembers(){
       <button class="add-btn" style="flex:1" onclick="openMemModal(null)">➕ 新增隊員</button>
     </div>
   </div>`;
-  h+=secPanel()+bulkPanel();
+  h+=secPanel()+bulkPanel()+exportPanel()+photoPanel();
   if(!members.length)return h+`<div style="text-align:center;color:var(--text3);padding:20px;font-size:13px">尚無隊員</div>`;
   h+=`<div style="border:1.5px solid var(--border);border-radius:10px;overflow:hidden;background:#fff">
     <div onclick="togList('memList')" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;cursor:pointer;background:rgba(63,143,136,.05)">
@@ -2357,7 +2360,7 @@ function renderMembers(){
       ${members.map((m,i)=>`<div class="item-row" style="margin-bottom:4px">
         <div style="flex:1;min-width:0">
           <div class="item-name">${m.name}${m.isNew?' <span class="badge b-orange">新加入</span>':''}</div>
-          <span class="item-sub">${m.position||''} ${m.gender||''} ${m.birthday?'🎂 '+fmtBday(m.birthday):''}</span>${secRow(m.name)}
+          <span class="item-sub">${m.position||''} ${m.gender||''} ${m.birthday?'🎂 '+fmtBday(m.birthday):''}</span>${secRow(m.name)}${photoRow(m.name)}
         </div>
         <div style="display:flex;gap:4px">
           <button onclick="openMemModal(${i})" style="background:var(--bg3);border:1.5px solid var(--border);border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer;color:var(--text2)">✏️</button>
@@ -2368,6 +2371,362 @@ function renderMembers(){
   </div>`;
   return h;
 }
+
+// ── 比賽名單匯出（Excel）────────────────────────────────────────────
+let _exOff={}; // 沒勾選的人
+const _exVal=(m,c)=>{const v=_secCache[(memSec[m.name]||{})[c]];return v&&!v.startsWith('（無法')?v:'';};
+function _exMiss(m){
+  const r=[];if(!_exVal(m,'i'))r.push('身分證字號');if(!_exVal(m,'p'))r.push('電話');
+  if(!m.position)r.push('槳位');if(!m.gender)r.push('性別');if(!m.birthday)r.push('生日');return r;
+}
+function exportPanel(){
+  const open=!!_uiOpen['exp'],on=members.filter(m=>!_exOff[m.name]);
+  const lnk=(v,t)=>`<button onclick="members.forEach(m=>{_exOff[m.name]=${v}});renderCaptain()" style="background:none;border:none;color:var(--accent);font-size:13px;font-weight:700;text-decoration:underline;padding:6px 12px 6px 0;cursor:pointer;font-family:inherit">${t}</button>`;
+  return `<div class="card" style="margin-bottom:12px"><div onclick="_uiOpen['exp']=!_uiOpen['exp'];renderCaptain()" style="display:flex;justify-content:space-between;cursor:pointer;font-size:13px;font-weight:700;color:var(--accent)"><span>📤 匯出比賽名單</span><span>${open?'▲':'▼'}</span></div>
+  ${!open?'':!_secPriv?'<div style="font-size:12px;color:var(--text2);margin-top:8px">名單含身分證字號和電話，請先在上面輸入個資密碼解鎖</div>':`<div style="font-size:12px;color:var(--text2);margin-top:8px">勾選要參賽的人，匯出成 Excel</div>${lnk(false,'全選')}${lnk(true,'全不選')}
+  <div style="max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:0 10px" id="exList">${members.map((m,i)=>{const x=_exMiss(m);return `<label style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);cursor:pointer"><input type="checkbox" ${_exOff[m.name]?'':'checked'} onchange="_exOff[members[${i}].name]=!this.checked;document.getElementById('exN').textContent=members.filter(m=>!_exOff[m.name]).length" style="width:20px;height:20px;flex-shrink:0"><span style="font-size:14px;font-weight:700;white-space:nowrap">${m.name}</span>${x.length?`<span style="font-size:11px;color:var(--orange)">缺：${x.join('、')}</span>`:''}</label>`;}).join('')}</div>
+  <button class="add-btn" style="margin-top:10px" onclick="exportRoster()">匯出 Excel（<span id="exN">${on.length}</span> 人）</button>
+  <div style="font-size:11px;color:var(--text2);margin-top:6px;line-height:1.6">檔案裡是沒有加密的個資，報名用完請刪除，不要傳到群組</div>`}</div>`;
+}
+function _zip(files){ // 不壓縮的 zip，Excel 檔就是這種格式
+  const T=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;T[n]=c>>>0;}
+  const crc=b=>{let c=0xFFFFFFFF;for(const x of b)c=T[(c^x)&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0;};
+  const le=(n,k)=>Array.from({length:k},(_,i)=>(n>>>(8*i))&255),te=new TextEncoder(),out=[],cd=[];let off=0,cl=0;
+  files.forEach(([name,txt])=>{
+    const n=te.encode(name),b=typeof txt==='string'?te.encode(txt):txt,h=[...le(20,2),...le(0x800,2),...le(0,2),...le(0,2),...le(33,2),...le(crc(b),4),...le(b.length,4),...le(b.length,4),...le(n.length,2),...le(0,2)];
+    out.push(new Uint8Array([...le(0x04034b50,4),...h]),n,b);
+    const c=new Uint8Array([...le(0x02014b50,4),...le(20,2),...h,...le(0,2),...le(0,2),...le(0,2),...le(0,4),...le(off,4)]);
+    cd.push(c,n);cl+=c.length+n.length;off+=30+n.length+b.length;
+  });
+  return [...out,...cd,new Uint8Array([...le(0x06054b50,4),...le(0,4),...le(files.length,2),...le(files.length,2),...le(cl,4),...le(off,4),...le(0,2)])];
+}
+function _xlsx(rows,widths){
+  const x=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',O='http://schemas.openxmlformats.org/',M=O+'spreadsheetml/2006/main',R=O+'officeDocument/2006/relationships';
+  const sheet=`${H}<worksheet xmlns="${M}"><cols>${widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((r,i)=>`<row r="${i+1}">${r.map((v,j)=>`<c r="${String.fromCharCode(65+j)}${i+1}" t="inlineStr" s="${i?0:1}"><is><t>${x(v)}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  return new Blob(_zip([
+    ['[Content_Types].xml',`${H}<Types xmlns="${O}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ['_rels/.rels',`${H}<Relationships xmlns="${O}package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml',`${H}<workbook xmlns="${M}" xmlns:r="${R}"><sheets><sheet name="比賽名單" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels',`${H}<Relationships xmlns="${O}package/2006/relationships"><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml',`${H}<styleSheet xmlns="${M}"><fonts count="2"><font><sz val="12"/></font><font><b/><sz val="12"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs></styleSheet>`],
+    ['xl/worksheets/sheet1.xml',sheet]]),{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+async function exportRoster(){
+  if(!_secPriv){toast('請先解鎖');return;}
+  const list=members.filter(m=>!_exOff[m.name]);if(!list.length){toast('請至少勾選一位');return;}
+  const bad=list.filter(m=>_exMiss(m).length);
+  if(bad.length&&!confirm(`有 ${bad.length} 人資料不完整：\\n${bad.slice(0,8).map(m=>m.name).join('、')}${bad.length>8?'…':''}\\n\\n仍要匯出嗎？缺的欄位會空白。`))return;
+  const rows=[['編號','姓名','性別','出生年月日','身分證字號','聯絡電話','槳位'],...list.map((m,i)=>[i+1,m.name,m.gender||'',(m.birthday||'').replace(/-/g,'/'),_exVal(m,'i'),_exVal(m,'p'),m.position||''])];
+  const blob=_xlsx(rows,[6,12,6,14,16,16,8]),fname=`胸腔戰士比賽名單_${todayISO()}.xlsx`;
+  try{
+    const file=new File([blob],fname,{type:blob.type});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:fname});toast('✅ 已匯出');return;}
+  }catch(e){if(e&&e.name==='AbortError')return;}
+  const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=fname;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),1000);toast('✅ 已匯出：'+fname);
+}
+
+// ── 比賽報名照片 ─────────────────────────────────────────────────
+// 照片存在鎖區 priv/sec/!代號，只有個資密碼讀得到；公開區只記誰有照片。點選才下載
+let _ph=null;      // 待上傳 {rows:[{file,data,thumb,to,swap}],bad:[]}
+let _phMsg='';     // 處理進度
+let _phSel={},_phCache={},_phBusy=false;
+let _phView=null;  // 放大檢視 {name,neu}
+function phClear(){_ph=null;_phMsg='';_phSel={};_phCache={};phClose();}
+const _phBtn='border:none;border-radius:8px;padding:11px 14px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit;';
+const _phLnk=(fn,t)=>`<button onclick="${fn}" style="background:none;border:none;color:var(--accent);font-size:13px;font-weight:700;text-decoration:underline;padding:6px 12px 6px 0;cursor:pointer;font-family:inherit">${t}</button>`;
+function photoRow(name){
+  if(!_secPriv)return'';
+  const has=!!photos[name];
+  return `<button onclick="phOpen('${name}')" style="margin-top:4px;background:${has?'var(--bg3)':'#fff'};color:${has?'var(--accent)':'var(--orange)'};border:1.5px solid ${has?'var(--border)':'var(--orange)'};border-radius:6px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit">📷 ${has?'看照片':'尚無照片'}</button>`;
+}
+function photoPanel(){
+  const open=!!_uiOpen['photo'];
+  return `<div class="card" style="margin-bottom:12px"><div onclick="_uiOpen['photo']=!_uiOpen['photo'];renderCaptain()" style="display:flex;justify-content:space-between;cursor:pointer;font-size:13px;font-weight:700;color:var(--accent)"><span>📷 比賽報名照片</span><span>${open?'▲':'▼'}</span></div>
+  ${!open?'':!_secPriv?'<div style="font-size:12px;color:var(--text2);margin-top:8px">請先在上面輸入個資密碼解鎖</div>':`<div id="phBox">${phHTML()}</div>`}</div>`;
+}
+function phRender(){const b=document.getElementById('phBox');if(b)b.innerHTML=phHTML();}
+function phHTML(){
+  if(_phMsg)return `<div style="font-size:13px;color:var(--text2);padding:14px 0;text-align:center">⏳ ${_phMsg}</div>`;
+  if(_ph)return phReviewHTML();
+  const has=members.filter(m=>photos[m.name]),no=members.filter(m=>!photos[m.name]),lost=Object.keys(photos).filter(n=>!members.some(m=>m.name===n)),n=has.filter(m=>_phSel[m.name]).length;
+  return `<div style="font-size:12px;color:var(--text2);line-height:1.7;margin:8px 0">已有照片 ${has.length}／${members.length} 人。可一次選多張，檔名是全名會自動對到人</div>
+  <button class="add-btn" onclick="phPick(true,phAdd)">上傳照片</button>
+  ${no.length?`<div style="font-size:12px;margin-top:10px;line-height:1.7"><b style="color:var(--orange)">尚無照片（${no.length} 人）</b><br>${no.map(m=>m.name).join('、')}</div>`:''}
+  ${lost.length?`<div style="font-size:12px;margin-top:10px;line-height:1.7"><b style="color:var(--red)">已不在名單上，請點開刪除照片</b><br>${lost.map(x=>_phLnk(`phOpen('${_cleanName(x)}')`,_cleanName(x))).join('')}</div>`:''}
+  ${has.length?`<div style="font-size:12px;font-weight:700;margin-top:12px">勾選要下載的人</div>${_phLnk('phSelAll(true)','全選')}${_phLnk('phSelAll(false)','全不選')}
+  <div style="max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:0 10px">${has.map(m=>`<div style="display:flex;align-items:center;border-bottom:1px solid var(--border)"><label style="flex:1;display:flex;align-items:center;gap:10px;padding:9px 0;cursor:pointer;font-size:14px"><input type="checkbox" ${_phSel[m.name]?'checked':''} onchange="phTog('${m.name}',this.checked)" style="width:18px;height:18px">${m.name}</label>${_phLnk(`phOpen('${m.name}')`,'看照片')}</div>`).join('')}</div>
+  <button class="add-btn" style="margin-top:10px" onclick="phDownload()">下載照片（<span id="phN">${n}</span> 人）</button>`:''}`;
+}
+function phTog(n,v){_phSel[n]=v;const e=document.getElementById('phN');if(e)e.textContent=members.filter(m=>photos[m.name]&&_phSel[m.name]).length;}
+function phSelAll(v){members.forEach(m=>{_phSel[m.name]=v;});phRender();}
+// 選檔視窗放在畫面外，自動同步重畫時不會中斷
+function phPick(multi,cb){
+  if(_phBusy)return;
+  const i=document.createElement('input');i.type='file';i.multiple=multi;i.style.display='none';
+  i.onchange=()=>{const f=[...i.files];i.remove();if(f.length)cb(f);};i.oncancel=()=>i.remove();
+  document.body.appendChild(i);i.click();
+}
+// 壓到約 0.3 MB；保留原比例，不裁切，小圖不放大
+async function phShrink(file){
+  const {im,u}=await afLoadImg(file);
+  try{
+    let data;
+    for(const [max,q] of [[1600,.92],[1600,.86],[1600,.8],[1400,.8],[1200,.8],[1200,.7]]){data=afResize(im,max,q);if(data.length*.75<330000)break;}
+    return {data,thumb:afResize(im,240,.6)};
+  }finally{URL.revokeObjectURL(u);}
+}
+function phMatch(fn){
+  const b=_normName(_cleanName(fn.normalize('NFKC').replace(/\.[^.]+$/,''))),x=b.replace(/[\s_\-(（]*(copy|副本)?[\s_\-(（]*\d*[)）]*$/,'');
+  const m=members.find(m=>_normName(m.name)===b)||members.find(m=>_normName(m.name)===x);
+  return m?m.name:'';
+}
+async function phAdd(files){
+  if(_phBusy)return;_phBusy=true;
+  const o={rows:[],bad:[]},pr=_secPriv,used={};
+  try{
+    for(let i=0;i<files.length;i++){
+      _phMsg=`壓縮照片 ${i+1}／${files.length}`;phRender();
+      const f=files[i];
+      try{const d=await phShrink(f);let to=phMatch(f.name);if(used[to])to='';if(to)used[to]=1;o.rows.push({file:f.name,to,...d});}
+      catch(e){o.bad.push(f.name);}
+      if(!pr||_secPriv!==pr)return;
+    }
+    _ph=o;
+  }finally{_phBusy=false;_phMsg='';phRender();}
+}
+const _phGo=()=>_ph.rows.filter(r=>r.to&&(!photos[r.to]||r.swap));
+function phReviewHTML(){
+  const n=_phGo().length,un=_ph.rows.filter(r=>!r.to).length,order=_ph.rows.map((r,i)=>[r,i]);
+  return `<div style="font-size:12px;color:var(--text2);line-height:1.7;margin:8px 0">共 ${_ph.rows.length} 張，請核對姓名${un?`。<b style="color:var(--orange)">還有 ${un} 張沒選姓名，不會上傳</b>`:''}</div>
+  ${_ph.bad.length?`<div style="font-size:12px;color:var(--red);line-height:1.7;margin-bottom:8px">無法讀取（請改存成 JPG 再上傳）：${_ph.bad.map(afEsc).join('、')}</div>`:''}
+  ${order.map(([r,i])=>`<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--border)"><img src="${r.thumb}" onclick="phPeek(${i})" alt="" style="width:76px;height:96px;object-fit:contain;background:var(--bg3);border-radius:6px;flex-shrink:0;cursor:pointer">
+    <div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${afEsc(r.file)}</div>
+    <select class="inp" onchange="phSet(${i},this.value)" style="font-size:16px;width:100%;margin-top:4px;${r.to?'':'border-color:var(--orange)'}"><option value="">選擇姓名</option>${members.map(m=>`<option value="${m.name}" ${m.name===r.to?'selected':''}>${m.name}${photos[m.name]?'（已有照片）':''}</option>`).join('')}</select>
+    ${r.to&&photos[r.to]?`<label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:8px 0 2px;color:var(--orange);font-weight:700;cursor:pointer"><input type="checkbox" ${r.swap?'checked':''} onchange="_ph.rows[${i}].swap=this.checked;phRender()" style="width:18px;height:18px">已有照片，要換成這張</label>`:''}</div></div>`).join('')}
+  ${n?`<button class="add-btn" style="margin-top:10px" onclick="phUpload()">確定上傳（${n} 張）</button>`:''}
+  <button onclick="_ph=null;phRender()" style="width:100%;margin-top:6px;background:none;border:none;color:var(--text2);font-size:13px;padding:8px;cursor:pointer;font-family:inherit">取消</button>`;
+}
+function phSet(i,v){
+  if(v&&_ph.rows.some((r,j)=>j!==i&&r.to===v)){toast(`「${v}」已經選給另一張照片`);phRender();return;}
+  _ph.rows[i].to=v;_ph.rows[i].swap=false;phRender();
+}
+// 照片、紀錄、刪掉舊照片同一次送出，不會只成功一半
+async function phPut(name,data){
+  const old=photos[name],id='!'+afNewId(),k=encKey(name);
+  const patch={['affairs/photos/'+k]:data?id:null,'affairs/ts':Date.now()};
+  if(data)patch['priv/sec/'+id]={d:data,t:todayISO()};
+  if(old)patch['priv/sec/'+old]=null;
+  for(let i=0;i<3&&_secPriv;i++){
+    try{
+      const r=await dbFetch(DB_ROOT.slice(0,-1)+'.json?print=silent',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch),signal:AbortSignal.timeout(60000)});
+      if(r.ok){
+        if(data){photos[name]=id;_phCache[id]=data;}else delete photos[name];
+        if(_fbBase){_fbBase.photos={..._fbBase.photos};if(data)_fbBase.photos[name]=id;else delete _fbBase.photos[name];}
+        delete _phCache[old];return true;
+      }
+    }catch(e){}
+    await new Promise(r=>setTimeout(r,1000*(i+1)));
+  }
+  return false;
+}
+async function phUpload(){
+  if(_phBusy||!_ph)return;_phBusy=true;
+  let n=0,fail=0;const o=_ph;
+  try{
+    _phMsg='連線中';phRender();
+    if(!await syncFresh()){toast('⚠️ 連線失敗，請再試一次');return;}
+    const go=_phGo().filter(r=>members.some(m=>m.name===r.to));
+    for(const r of go){
+      if(!_secPriv)return;
+      _phMsg=`上傳照片 ${n+fail+1}／${go.length}，請先不要關閉頁面`;phRender();
+      if(await phPut(r.to,r.data)){n++;r.ok=1;}else{fail++;if(fail>=2)break;}
+    }
+    if(!_secPriv)return;
+    o.rows=o.rows.filter(r=>!r.ok);
+    if(n===go.length)_ph=null; // 沒傳完的留在畫面上，可以直接再按一次
+    toast(n===go.length?`✅ 已上傳 ${n} 張`:`⚠️ 已上傳 ${n} 張，剩下的請再按一次上傳`);
+  }finally{_phBusy=false;_phMsg='';if(curPage==='captain'&&curCT==='members')renderCaptain();}
+}
+async function phGet(name){
+  const id=photos[name];if(!id)throw new Error('none');
+  if(_phCache[id])return _phCache[id];
+  const pr=_secPriv,r=await dbFetch(DB_ROOT+'priv/sec/'+id+'.json',{cache:'no-store',signal:AbortSignal.timeout(60000)});
+  const d=r.ok?await r.json():null;
+  if(!d||!/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(d.d||'')||!pr||_secPriv!==pr)throw new Error('load');
+  return _phCache[id]=d.d;
+}
+const _phBytes=d=>_ub64(d.slice(d.indexOf(',')+1));
+const _phFile=(name,d)=>new File([_phBytes(d)],name.replace(/[\\\/:*?"<>|]/g,'_')+'.jpg',{type:'image/jpeg'});
+function _phSave(blob,fname){
+  const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=fname;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),10000);toast('✅ 已下載：'+fname);
+}
+const _phCanShare=f=>{try{return !!(navigator.canShare&&navigator.canShare({files:f}));}catch(e){return false;}};
+// 放大檢視
+function _phBox(html){
+  let b=document.getElementById('phLb');
+  if(!b){b=document.createElement('div');b.id='phLb';b.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:290;display:flex;flex-direction:column;padding:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));gap:10px';document.body.appendChild(b);}
+  b.innerHTML=html;
+}
+function phClose(){_phView=null;const b=document.getElementById('phLb');if(b)b.remove();}
+const _phTop=t=>`<div style="display:flex;justify-content:space-between;align-items:center;color:#fff;font-size:16px;font-weight:700"><span>${t}</span><button onclick="phClose()" style="${_phBtn}background:rgba(255,255,255,.18);color:#fff">✕ 關閉</button></div>`;
+const _phImg=d=>`<div style="flex:1;min-height:0;overflow:auto;display:flex"><img src="${d}" alt="" onclick="const z=this.style.maxWidth==='none';this.style.maxWidth=z?'100%':'none';this.style.maxHeight=z?'100%':'none'" style="margin:auto;max-width:100%;max-height:100%;cursor:zoom-in"></div>`;
+const _phMid=t=>`<div style="flex:1;display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;text-align:center;line-height:1.8">${t}</div>`;
+const _phBar=b=>`<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">${b}</div>`;
+const _phB=(fn,t,bg)=>`<button onclick="${fn}" style="${_phBtn}background:${bg||'rgba(255,255,255,.18)'};color:#fff">${t}</button>`;
+function phPeek(i){const r=_ph&&_ph.rows[i];if(!r)return;_phView={};_phBox(_phTop(afEsc(r.to||r.file))+_phImg(r.data));}
+async function phOpen(name){
+  if(!_secPriv){toast('請先解鎖');return;}
+  const v=_phView={name},on=members.some(m=>m.name===name);
+  if(!photos[name]){_phBox(_phTop(name)+_phMid('尚無照片')+_phBar(_phB('phPick(false,phNew)','選照片','var(--accent)')));return;}
+  _phBox(_phTop(name)+_phMid('載入中…'));
+  try{
+    const d=await phGet(name);if(_phView!==v)return;
+    _phBox(_phTop(name)+_phImg(d)+_phBar(_phB('phShare()','儲存／分享','var(--accent)')+(on?_phB('phPick(false,phNew)','換照片'):'')+_phB('phDel()','刪除','#b3403a')));
+  }catch(e){if(_phView===v)_phBox(_phTop(name)+_phMid('⚠️ 照片載入失敗，請確認網路後再試')+_phBar(_phB(`phOpen('${name}')`,'再試一次','var(--accent)')));}
+}
+async function phShare(){
+  const n=_phView&&_phView.name,d=n&&_phCache[photos[n]];if(!d)return;
+  const f=_phFile(n,d);
+  if(_phCanShare([f])){try{await navigator.share({files:[f]});return;}catch(e){if(e&&e.name==='AbortError')return;}}
+  _phSave(f,f.name);
+}
+async function phNew(files){
+  const v=_phView;if(!v||!v.name)return;
+  try{const d=await phShrink(files[0]);if(_phView!==v)return;v.neu=d.data;}catch(e){toast('這張照片無法讀取，請改存成 JPG 再試');return;}
+  _phBox(_phTop(v.name)+_phImg(v.neu)+_phBar(_phB('phNewOk()',photos[v.name]?'確定換成這張':'確定上傳','var(--accent)')+_phB(`phOpen('${v.name}')`,'取消')));
+}
+async function _phDo(txt,fn,done){
+  const v=_phView;if(!v||_phBusy)return;_phBusy=true;
+  _phBox(_phTop(v.name)+_phMid(txt));
+  try{
+    if(!await syncFresh()||!await fn(v))throw new Error('x');
+    toast(done);if(_phView===v)done.includes('刪除')?phClose():phOpen(v.name);
+  }catch(e){toast('⚠️ 沒有成功，請再試一次');if(_phView===v)phOpen(v.name);}
+  finally{_phBusy=false;if(curPage==='captain'&&curCT==='members')renderCaptain();}
+}
+function phNewOk(){_phDo('上傳中…',v=>members.some(m=>m.name===v.name)&&phPut(v.name,v.neu),'✅ 已上傳');}
+function phDel(){const v=_phView;if(!v||!confirm(`確定刪除「${v.name}」的照片？刪除後無法復原。`))return;_phDo('刪除中…',x=>phPut(x.name,null),'✅ 已刪除照片');}
+// 多人下載：先抓好，再按一次存檔（手機要由手指點擊才能開分享選單）
+let _phFiles=[];
+async function phDownload(){
+  const list=members.filter(m=>photos[m.name]&&_phSel[m.name]).map(m=>m.name);
+  if(!list.length){toast('請先勾選要下載的人');return;}
+  if(_phBusy)return;_phBusy=true;
+  const v=_phView={},bad=[];_phFiles=[];
+  try{
+    for(let i=0;i<list.length;i++){
+      _phBox(_phTop('下載照片')+_phMid(`準備中 ${i+1}／${list.length}`));
+      try{_phFiles.push(_phFile(list[i],await phGet(list[i])));}catch(e){bad.push(list[i]);}
+      if(_phView!==v)return;
+    }
+  }finally{_phBusy=false;}
+  _phBox(_phTop('下載照片')+_phMid(`已準備 ${_phFiles.length} 張${bad.length?`<br>⚠️ 沒抓到：${bad.join('、')}`:''}`)+(_phFiles.length?_phBar((_phCanShare(_phFiles)?_phB('phShareAll()','儲存到手機／分享','var(--accent)'):'')+_phB('phZip()','下載成一個壓縮檔',_phCanShare(_phFiles)?'':'var(--accent)')):''));
+}
+async function phShareAll(){
+  try{await navigator.share({files:_phFiles});}
+  catch(e){if(e&&e.name==='AbortError')return;toast('張數太多，請改用壓縮檔下載');}
+}
+async function phZip(){
+  const a=[];for(const f of _phFiles)a.push([f.name,new Uint8Array(await f.arrayBuffer())]);
+  _phSave(new Blob(_zip(a),{type:'application/zip'}),`胸腔戰士比賽照片_${todayISO()}.zip`);
+}
+
+// ── 隊徽專區 ─────────────────────────────────────────────────────
+// 原檔不壓縮，存 files/代號；清單和縮圖存 files/logos，打開這個分頁才讀
+const LG_MAX=7*1024*1024;
+let _lg=null,_lgMsg='',_lgErr=false,_lgData={};
+const _lgExt=n=>((/\.([a-z0-9]{1,5})$/i.exec(n||'')||[])[1]||'檔案').toUpperCase();
+const _lgSize=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+const _lgImgOk=t=>/^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(t||'');
+const _lgOn=()=>curPage==='captain'&&curCT==='logo';
+async function lgLoad(){
+  _lgErr=false;
+  try{const r=await dbFetch(DB_ROOT+'files/logos.json',{cache:'no-store'});if(!r.ok)throw 0;_lg=_clean(await r.json())||{};}
+  catch(e){_lgErr=true;}
+  if(_lgOn())renderCaptain();
+}
+function renderLogo(){
+  if(!_lg&&!_lgErr&&!_lgMsg){lgLoad();return'<div style="text-align:center;color:var(--text3);padding:30px;font-size:13px">載入中…</div>';}
+  if(!_lg&&_lgErr)return'<div class="card" style="text-align:center;font-size:13px">⚠️ 載入失敗<button class="add-btn" style="margin-top:10px" onclick="_lgErr=false;renderCaptain()">再試一次</button></div>';
+  const ids=Object.keys(_lg||{}).filter(k=>/^\w+$/.test(k)).sort((a,b)=>(_lg[b].ts||0)-(_lg[a].ts||0));
+  return `<div class="card" style="margin-bottom:12px"><div style="font-size:13px;font-weight:700;color:var(--accent);margin-bottom:6px">🎨 隊徽專區</div>
+  <div style="font-size:12px;color:var(--text2);line-height:1.7;margin-bottom:8px">存放隊徽、隊服設計、logo 檔案，保留原檔不壓縮。可一次選多個，每個 7 MB 以內</div>
+  ${_lgMsg?`<div style="font-size:13px;color:var(--text2);padding:10px 0;text-align:center">⏳ ${_lgMsg}</div>`:'<button class="add-btn" onclick="phPick(true,lgAdd)">上傳檔案</button>'}</div>
+  ${ids.length?`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px">${ids.map(k=>{const f=_lg[k],th=/^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(f.th||'')?f.th:'';return`<button onclick="lgOpen('${k}')" style="background:#fff;border:1.5px solid var(--border);border-radius:10px;padding:8px;cursor:pointer;font-family:inherit;text-align:left;min-width:0;color:var(--text)">
+    <div style="height:120px;background:var(--bg3);border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden">${th?`<img src="${th}" alt="" style="max-width:100%;max-height:100%">`:`<b style="font-size:20px;color:var(--accent)">${_lgExt(f.n)}</b>`}</div>
+    <div style="font-size:12px;font-weight:700;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${afEsc(f.n)}</div><div style="font-size:11px;color:var(--text3)">${_lgExt(f.n)}・${_lgSize(+f.sz||0)}</div></button>`;}).join('')}</div>`:'<div style="text-align:center;color:var(--text3);padding:20px;font-size:13px">尚無檔案</div>'}`;
+}
+async function _lgThumb(file){ // 保留透明背景
+  let u;
+  try{
+    const o=await afLoadImg(file);u=o.u;
+    const w=o.im.naturalWidth||240,h=o.im.naturalHeight||240,s=Math.min(1,240/Math.max(w,h)),c=document.createElement('canvas');
+    c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));c.getContext('2d').drawImage(o.im,0,0,c.width,c.height);
+    return c.toDataURL('image/png');
+  }catch(e){return'';}finally{if(u)URL.revokeObjectURL(u);}
+}
+async function _lgPatch(p){
+  for(let i=0;i<3;i++){
+    try{const r=await dbFetch(DB_ROOT.slice(0,-1)+'.json?print=silent',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(p),signal:AbortSignal.timeout(120000)});if(r.ok)return true;}catch(e){}
+    await new Promise(r=>setTimeout(r,1000*(i+1)));
+  }
+  return false;
+}
+async function lgAdd(files){
+  if(_phBusy)return;_phBusy=true;
+  const bad=[];let n=0;
+  try{
+    for(let i=0;i<files.length;i++){
+      const f=files[i];_lgMsg=`上傳 ${i+1}／${files.length}，請先不要關閉頁面`;if(_lgOn())renderCaptain();
+      if(f.size>LG_MAX){bad.push(f.name+'（超過 7 MB）');continue;}
+      try{
+        if(!f.size)throw 0;
+        const id=afNewId(),type=f.type||'application/octet-stream',data=await afReadURL(f);
+        const o={n:f.name.slice(0,100),ty:type,sz:f.size,ts:Date.now()+i},th=/^image\//.test(type)?await _lgThumb(f):'';if(th)o.th=th;
+        if(!await _lgPatch({['files/'+id]:{name:o.n,type,data,ts:o.ts},['files/logos/'+id]:o}))throw 0;
+        _lg={..._lg,[id]:_clean(o)};n++;
+      }catch(e){bad.push(f.name+'（上傳失敗）');}
+    }
+  }finally{_phBusy=false;_lgMsg='';if(_lgOn())renderCaptain();}
+  if(bad.length)alert(`已上傳 ${n} 個，以下沒有上傳：\n${bad.join('\n')}`);else toast(`✅ 已上傳 ${n} 個檔案`);
+}
+async function lgOpen(id){
+  const f=_lg&&_lg[id];if(!f)return;
+  const v=_phView={logo:id},top=_phTop(`<span style="word-break:break-all">${afEsc(f.n)}</span>`),bar=_phBar(_phB('lgSave()','下載／分享','var(--accent)')+_phB('lgRename()','改名稱')+_phB('lgDel()','刪除','#b3403a'));
+  _phBox(top+_phMid('載入中…'));
+  try{
+    if(!_lgData[id]){
+      const r=await dbFetch(DB_ROOT+'files/'+id+'.json',{signal:AbortSignal.timeout(120000)}),d=r.ok?await r.json():null;
+      if(!d||!/^data:[^,<>"]*;base64,[A-Za-z0-9+\/=]+$/.test(d.data||''))throw 0;
+      _lgData[id]=d.data;
+    }
+    if(_phView!==v)return;
+    _phBox(top+(_lgImgOk(f.ty)?_phImg(_lgData[id]).replace('<img ','<img class="lg-im" '):_phMid(`${_lgExt(f.n)} 檔案・${_lgSize(+f.sz||0)}<br>這種格式無法在網頁預覽，請下載後開啟`))+bar);
+  }catch(e){if(_phView===v)_phBox(top+_phMid('⚠️ 檔案載入失敗，請確認網路後再試')+_phBar(_phB(`lgOpen('${id}')`,'再試一次','var(--accent)')));}
+}
+async function lgSave(){
+  const id=_phView&&_phView.logo,f=id&&_lg[id],d=_lgData[id];if(!f||!d)return;
+  const x=new File([_phBytes(d)],f.n.replace(/[\\\/:*?"<>|＜＞]/g,'_'),{type:f.ty});
+  if(_phCanShare([x])){try{await navigator.share({files:[x]});return;}catch(e){if(e&&e.name==='AbortError')return;}}
+  _phSave(x,x.name);
+}
+async function lgRename(){
+  const id=_phView&&_phView.logo,f=id&&_lg[id];if(!f||_phBusy)return;
+  const ext=(/\.[a-z0-9]{1,5}$/i.exec(f.n)||[''])[0],v=prompt('檔案名稱',ext?f.n.slice(0,-ext.length):f.n);if(v===null)return;
+  const t=_clean(v).trim().slice(0,90);if(!t){toast('名稱不能空白');return;}
+  _phBusy=true;const ok=await _lgPatch({['files/logos/'+id+'/n']:t+ext});_phBusy=false;
+  if(!ok){toast('⚠️ 沒有成功，請再試一次');return;}
+  f.n=t+ext;toast('✅ 已改名稱');if(_lgOn())renderCaptain();if(_phView&&_phView.logo===id)lgOpen(id);
+}
+async function lgDel(){
+  const id=_phView&&_phView.logo,f=id&&_lg[id];if(!f||_phBusy||!confirm(`確定刪除「${f.n}」？刪除後無法復原。`))return;
+  _phBusy=true;const ok=await _lgPatch({['files/'+id]:null,['files/logos/'+id]:null});_phBusy=false;
+  if(!ok){toast('⚠️ 沒有成功，請再試一次');return;}
+  delete _lg[id];delete _lgData[id];phClose();toast('✅ 已刪除');if(_lgOn())renderCaptain();
+}
+
 
 // ── 批次匯入：從 Google 試算表貼上 ─────────────────────────────────
 let _bulk=null; // {rows:[{name,id,tel,m}],miss,bad,skip}
@@ -2705,7 +3064,7 @@ async function saveMem(){
     if(editMemIdx!==null&&i<0){toast('名單已變更，請重新查詢');return;}
     if(i>=0&&editMemIdx!==null){
       members[i]={...members[i],...m};if(cap)delete members[i].isNew;
-      if(n!==_memOrig&&secDone[_memOrig])secRename(_memOrig,n);
+      if(n!==_memOrig&&(secDone[_memOrig]||photos[_memOrig]))secRename(_memOrig,n);
     }else members.push(m);
     if(sec)secPut(n,sec);
     save();$('memModal').style.display='none';$('mId').value='';$('mTel').value='';
@@ -2780,11 +3139,13 @@ function secDrop(name){
   const p='priv/sec/'+encKey(name);
   Object.keys(_secOut).forEach(k=>{if(k.startsWith(p+'/'))delete _secOut[k];});
   if(secDone[name])_secOut[p]=null;
+  if(photos[name]){_secOut['priv/sec/'+photos[name]]=null;delete photos[name];}
   delete secDone[name];delete memSec[name];
 }
 function secRename(a,b){
-  const s=memSec[a];secDrop(a);
+  const s=memSec[a],ph=photos[a];delete photos[a];secDrop(a);
   if(s)secPut(b,s);
+  if(ph){if(photos[b])_secOut['priv/sec/'+photos[b]]=null;photos[b]=ph;}
 }
 async function secRun(fn){
   if(_secBusy)return;_secBusy=true;toast('處理中…');
@@ -2800,14 +3161,15 @@ async function _secOpen(k,pw){
   return null;
 }
 const _auMk=d=>({id:d.idToken,exp:Date.now()+(d.expiresIn-300)*1000,rt:d.refreshToken});
-async function _privReq(path,method,body,tok){
-  const r=await fetch(DB_ROOT.slice(0,path?undefined:-1)+path+'.json?auth='+tok,{method,cache:'no-store',body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
+async function _privReq(path,method,body,tok,q=''){
+  const r=await fetch(DB_ROOT.slice(0,path?undefined:-1)+path+'.json?auth='+tok+q,{method,cache:'no-store',body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
   if(!r.ok)throw new Error('DB'+r.status);return r.json();
 }
 async function _secCreate(pw,tok){
   const kp=await crypto.subtle.generateKey({..._RSA,modulusLength:2048,publicExponent:new Uint8Array([1,0,1])},true,['encrypt','decrypt']);
   const pub=await crypto.subtle.exportKey('jwk',kp.publicKey),jwk=await crypto.subtle.exportKey('jwk',kp.privateKey),kid='k'+Date.now();
-  await _privReq('','PATCH',{'priv/key':{kid,pub,...await _secWrap(jwk,pw)},'priv/sec':null,'affairs/idPub':{kid,pub},'affairs/secDone':null},tok);
+  const old={};Object.keys(await _privReq('priv/sec','GET',undefined,tok,'&shallow=true')||{}).forEach(k=>{if(k[0]!=='!')old['priv/sec/'+k]=null;});
+  await _privReq('','PATCH',{'priv/key':{kid,pub,...await _secWrap(jwk,pw)},...old,'affairs/idPub':{kid,pub},'affairs/secDone':null},tok);
   return jwk;
 }
 function secUnlock(){secRun(async()=>{
@@ -2837,10 +3199,10 @@ function secUnlock(){secRun(async()=>{
 async function secLoad(){
   if(!_secPriv||!_auPriv)return;
   _auPriv=await _auFresh(_auPriv,_auPriv.rt);
-  const d=await _privReq('priv/sec','GET',undefined,_auPriv.id);
+  const d=await _privReq('priv/sec','GET',undefined,_auPriv.id,'&orderBy=%22%24key%22&startAt=%22%25%22'); // 不含照片
   if(_secPriv)memSec=decObj(d);
 }
-function secLock(){_secPriv=null;_secCache={};_auPriv=null;memSec={};}
+function secLock(){phClear();_secPriv=null;_secCache={};_auPriv=null;memSec={};}
 async function secDecAll(){
   const pr=_secPriv;if(!pr)return;
   for(const s of Object.values(memSec))for(const c of[s.i,s.p])if(c&&_secCache[c]==null){
