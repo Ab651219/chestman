@@ -120,10 +120,10 @@ body{font-family:'Noto Sans TC',sans-serif;background:var(--bg);color:var(--text
 .batch-row{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--bg3);border-radius:8px;margin-bottom:5px;border:1.5px solid var(--border)}
 .batch-row.exists{opacity:.55;background:#e4f0f4;border-color:#d0e3e8}
 .batch-chk{width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex-shrink:0}
-.batch-date{font-size:13px;font-weight:700;flex:1;min-width:100px}
-.batch-note-inp{background:#fff;border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:11px;font-family:inherit;color:var(--text);width:88px;flex-shrink:0}
+.batch-date{font-size:13px;font-weight:700;white-space:nowrap}
+.batch-note-inp{background:#fff;border:1px solid var(--border);border-radius:6px;padding:4px 8px;font-size:11px;font-family:inherit;color:var(--text);flex:1;width:0;min-width:40px}
 .batch-time-sel{background:#fff;border:1px solid var(--border);border-radius:6px;padding:4px 5px;font-size:11px;font-family:inherit;color:var(--text);flex-shrink:0}
-.batch-exists-tag{font-size:10px;color:var(--text3);background:#d0e3e8;border-radius:4px;padding:2px 6px;flex-shrink:0;white-space:nowrap}
+.batch-exists-tag{margin-left:auto;font-size:10px;color:var(--text3);background:#d0e3e8;border-radius:4px;padding:2px 6px;flex-shrink:0;white-space:nowrap}
 .edit-row{margin-bottom:10px}
 
 /* ── My attendance ── */
@@ -1112,7 +1112,7 @@ function monthNavHTML() {
     <button class="month-nav-btn" ${next?`onclick="setMonth('${next}')"`:'disabled style="opacity:.3;cursor:default"'}>›</button>
   </div>`;
 }
-function setMonth(mk) { curMonthKey=mk; expandSid=null; coachSid=null; if(lookupName){myEdits={};filteredSessions().forEach(s=>{myEdits[s.id]=isAtt(s.id,lookupName);});} renderCur(); }
+function setMonth(mk) { curMonthKey=mk; expandSid=null; coachSid=null; renderCur(); }
 
 function deadline(ds) { const p=parseDate(ds); if(!p)return null; return new Date(p.y,p.m-1,p.d-1,20,0,0); }
 function locked(s) { const d=deadline(s.date); return d?new Date()>d:false; }
@@ -1139,7 +1139,21 @@ function getAtt(sid) {
   Object.keys(att).forEach(k=>{if(k.startsWith(sid+'__')&&isAtt(sid,k.slice(sid.length+2)))names.add(k.slice(sid.length+2));});
   return[...names].map(name=>{const d=attData(sid,name); return{name,position:d.position,gender:d.gender,weight:d.weight||0};});
 }
-function seat(sid,bi,pos) { return boatAsgn[`${sid}__${bi}__${pos}`]||null; }
+// 排好位置後才取消出席的人，座位視為空位；他若重新登記，位置還在就自動恢復
+function gone(sid,n) { return !!n && `${sid}__${n}` in att && !isAtt(sid,n); }
+function seat(sid,bi,pos) { const n=boatAsgn[`${sid}__${bi}__${pos}`]; return n&&!gone(sid,n)?n:null; }
+const _posName=p=>p==='HELM'?'舵手':p==='DRUM'?'鼓手':(p[0]==='L'?'左槳':'右槳')+'第'+p.slice(1)+'排';
+function goneSeats(sid) { // 今天以後的場次：已取消、座位待補的人
+  const t=new Date(), s=sessions.find(x=>x.id===sid);
+  if(!s||parseDateNum(s.date)<t.getFullYear()*10000+(t.getMonth()+1)*100+t.getDate())return [];
+  return Object.keys(boatAsgn).filter(k=>k.startsWith(sid+'__')&&!k.endsWith('__TYPE')&&gone(sid,boatAsgn[k])).sort()
+    .map(k=>{const [,b,p]=k.split('__');return {name:boatAsgn[k],txt:`${boatAsgn[k]}（${BNAMES[b]} ${_posName(p)}）`};});
+}
+function dropGone(sid,name) { Object.keys(boatAsgn).forEach(k=>{if(k.startsWith(sid+'__')&&!k.endsWith('__TYPE')&&(name?boatAsgn[k]===name:true)&&gone(sid,boatAsgn[k]))delete boatAsgn[k];}); }
+function goneHTML(sid,coach) {
+  const g=goneSeats(sid); if(!g.length)return'';
+  return `<div style="background:rgba(190,24,88,.07);border:1.5px solid rgba(190,24,88,.3);border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:13px;line-height:1.7;color:#be1858"><b>⚠️ 已取消出席，座位待補</b><br>${g.map(x=>escH(x.txt)).join('、')}${coach?`<br><button onclick="dropGone('${sid}');save();renderCoach()" style="margin-top:6px;background:#fff;border:1.5px solid rgba(190,24,88,.4);color:#be1858;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit">不補人，清掉提醒</button>`:''}</div>`;
+}
 
 // ─── 船型：大龍（20人座＝10排）／小龍（10人座＝5排）─────────────────
 // 船型存在 boatAsgn 的特殊 key「場次__船序__TYPE」，值為 '__small'；沒有這個 key 一律視為大龍（相容舊資料）
@@ -1203,7 +1217,7 @@ function setBoatType(sid,bi,t){
   const over=[];
   for(let i=6;i<=10;i++)['L','R'].forEach(sd=>{ if(seat(sid,bi,`${sd}${i}`)) over.push(`${sd}${i}`); });
   const apply=()=>{
-    over.forEach(p=>{ delete boatAsgn[`${sid}__${bi}__${p}`]; });
+    dropGone(sid); over.forEach(p=>{ delete boatAsgn[`${sid}__${bi}__${p}`]; });
     boatAsgn[boatTypeKey(sid,bi)]='__small'; swapSrc=null; save(); renderCoach();
     toast(`${BNAMES[bi]} 改為小龍（10人座）`);
   };
@@ -1657,7 +1671,7 @@ function renderAttEditor() {
     const isNext=mk>nowMK;
     const label=mkLabel(mk)+(isNext?' 🆕 （下個月，開放預填）':'');
     const rows=groups[mk].map(s=>{
-      const lk=locked(s), ed=myEdits[s.id]||{on:false}, on=ed.on;
+      const lk=locked(s), ed=myEdits[s.id]||{on:isAtt(s.id,lookupName)}, on=ed.on;
       const tl=timeLeft(s), dl=dlStr(s);
       const bc=lk?'dl-locked':tl&&tl.includes('小時')?'dl-soon':'dl-open';
       const bt=lk?'🔒 已截止':tl?`⏰ ${tl}`:`⏰ ${dl}`;
@@ -1691,6 +1705,7 @@ function setProfileWeight(val) {
 }
 function togMyAtt(sid) {
   if(locked(sessions.find(s=>s.id===sid)||{})){toast('🔒 已截止');return;}
+  if(!myEdits[sid]){const d=attData(sid,lookupName);myEdits[sid]={on:d.on,position:d.position,gender:d.gender,weight:d.weight};} // 查詢後才新增的場次
   myEdits[sid].on=!myEdits[sid].on;
   _dirtyOn.add(sid);
   renderAttEditor();
@@ -1785,12 +1800,12 @@ function renderSessions() {
           const lName=seat(s.id,bi,'L'+(i+1))||'';
           const rName=seat(s.id,bi,'R'+(i+1))||'';
           if(!lName&&!rName)return'';
-          return`<tr><td class="th-n" style="color:var(--text3);font-size:11px">${i+1}</td><td class="td-l" style="color:var(--green)">${lName||'<span class="td-empty">—</span>'}</td><td class="td-r" style="color:var(--blue)">${rName||'<span class="td-empty">—</span>'}</td></tr>`;
+          return`<tr><td class="th-n" style="color:var(--text3);font-size:11px">${i+1}</td><td class="td-l">${lName||'<span class="td-empty">—</span>'}</td><td class="td-r">${rName||'<span class="td-empty">—</span>'}</td></tr>`;
         }).filter(Boolean).join('');
         const helmName=seat(s.id,bi,'HELM');
         const drumName=seat(s.id,bi,'DRUM');
         return`<div style="margin-bottom:10px"><div style="background:var(--accent);color:#fff;font-size:12px;font-weight:700;padding:5px 10px;border-radius:6px 6px 0 0">🚣 ${BNAMES[bi]}（${boatTypeName(s.id,bi)}）</div>
-          <table class="roster-table" style="border-radius:0 0 6px 6px"><tbody>${rows}</tbody></table>
+          <table class="roster-table" style="border-radius:0 0 6px 6px"><thead><tr><th class="th-n">排</th><th class="th-l">⬅️ 左槳</th><th class="th-r">➡️ 右槳</th></tr></thead><tbody>${rows}</tbody></table>
           <div class="roster-helm">
             ${drumName?`<div class="roster-helm-item">🥁 鼓手：${drumName}</div>`:''}
             ${helmName?`<div class="roster-helm-item">🚤 舵手：${helmName}</div>`:''}
@@ -1799,7 +1814,7 @@ function renderSessions() {
         </div>`;
       }).join(''):'';
       body=`<div class="ov-body">
-        ${pb>0 ? `<div id="${shotId}">${boatTableHTML}</div>` : rosterHTML}
+        ${pb>0 ? goneHTML(s.id)+`<div id="${shotId}">${boatTableHTML}</div>` : rosterHTML}
   
       </div>`;
       // 公布後管理者可下載圖片
@@ -1873,6 +1888,7 @@ function tapSeat(sid,bi,pos){
   const k1=`${swapSrc.sid}__${swapSrc.bi}__${swapSrc.pos}`;
   const k2=`${sid}__${bi}__${pos}`;
   if(k1!==k2){
+    [k1,k2].forEach(k=>{if(gone(k.split('__')[0],boatAsgn[k]))delete boatAsgn[k];});
     const tmp=boatAsgn[k1];
     if(boatAsgn[k2])boatAsgn[k1]=boatAsgn[k2]; else delete boatAsgn[k1];
     if(tmp)boatAsgn[k2]=tmp; else delete boatAsgn[k2];
@@ -2209,7 +2225,7 @@ function _renderCoachRaw(){
         :ua.map(m=>{const pc=m.position==='左槳'?'pc-l':m.position==='右槳'?'pc-r':'pc-h';
           const mw=members.find(x=>x.name===m.name)?.weight||0; return`<div class="pc ${pc} ${selName===m.name?'active-pc':''}" onclick="selPool('${m.name.replace(/'/g,"\\'")}')"><span style="font-size:9px;opacity:.6">${m.position==='左槳'?'左':m.position==='右槳'?'右':'舵'}</span> ${m.name}${mw?` <span style="opacity:.5;font-size:9px">${mw}kg</span>`:''}</div>`;
         }).join('');
-      const inBoat=members.filter(m=>{const a=memberBoat(s.id,m.name,cBc);return a&&a.bi===cBi;});
+      const inBoat=members.filter(m=>{const a=memberBoat(s.id,m.name,cBc);return a&&a.bi===cBi&&!gone(s.id,m.name);});
       const rosterH=inBoat.length===0?`<div style="font-size:12px;color:var(--text3);padding:8px 0">尚未指派隊員</div>`
         :inBoat.map(m=>`<div class="ri ri-${cBi}">
           <div><span style="font-weight:700;color:${BTXT[cBi]}">${m.name}</span><span style="font-size:10px;opacity:.65;margin-left:4px">${m.position}</span></div>
@@ -2217,7 +2233,7 @@ function _renderCoachRaw(){
         </div>`).join('');
       const diagH=showDiag?Array.from({length:cBc},(_,bi)=>diagHTML(s.id,bi,true)).join(''):'';
       const lineH=showLine?`${Array.from({length:cBc},(_,bi)=>`<div class="line-out">${escH(lineText(s.id,bi))}</div>`).join('')}<div style="display:flex;gap:6px;margin-top:8px"><button class="copy-btn" style="flex:1" onclick="copyLine('${s.id}',0)">📋 複製第一船</button><button class="copy-all-btn" style="flex:1" onclick="copyLine('${s.id}','all')">📋 複製全部</button></div>`:'';
-      inner=`<div onclick="event.stopPropagation()" style="margin-top:12px">
+      inner=`<div onclick="event.stopPropagation()" style="margin-top:12px">${goneHTML(s.id,true)}
         <div class="ig"><div class="lbl">今天出幾船？</div><div class="rbg">${bBtns}</div></div>
         <div class="boat-tabs">${bTabs}</div>
         <div class="ig" style="margin-bottom:8px"><div class="lbl">${BNAMES[cBi]} 船型</div><div class="rbg">
@@ -2264,7 +2280,7 @@ function _renderCoachRaw(){
       <div class="srow-in"><div>
         <div class="sd">${s.date} ${pb>0?'✅':''}</div>
         <div class="st">${s.time}${s.note?' · '+s.note:''}</div>
-        <div style="font-size:11px;color:var(--text2);margin-top:2px">${a2.length} 人出席</div>
+        <div style="font-size:11px;color:var(--text2);margin-top:2px">${a2.length} 人出席${goneSeats(s.id).length?`　<b style="color:#be1858">⚠️ ${goneSeats(s.id).length} 人取消，座位待補</b>`:''}</div>
       </div><span style="color:var(--text2);font-size:18px">${open?'▲':'▼'}</span></div>
       ${inner}
     </div>`;
@@ -2276,6 +2292,7 @@ function coachAddAtt(sid){
   if(!name){toast('請輸入名字');return;}
   // 找到該人的槳位資料，如果 members 裡有就用，否則預設右槳
   const m=members.find(x=>x.name===name);
+  dropGone(sid,name);
   att[sid+'__'+name]={on:true,position:m?.position||'右槳',gender:m?.gender||'',weight:m?.weight||0};
   if(!m) members.push({name,position:'右槳',gender:'',weight:0});
   inp.value='';
@@ -3284,7 +3301,7 @@ function clearMatterDate(){
   document.getElementById('matterDateVal').value='';
 }
 async function exportData(){
-  const data={s:sessions,m:members,a:att,b:boatAsgn,p:published};
+  const data={s:sessions,m:members,a:att,b:boatAsgn,p:published,mt:matters,pl:polls};
   const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
   const now=new Date();
   const ymd=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
@@ -3315,7 +3332,8 @@ function handleImportFile(event){
     let d;
     try{ d=JSON.parse(e.target.result); }catch(err){ toast('檔案格式錯誤，請確認是備份的 .json 檔'); event.target.value=''; return; }
     if(!d||!d.s){ toast('檔案內容不是有效的備份資料'); event.target.value=''; return; }
-    if(!confirm('匯入將覆蓋目前的場次、隊員、出席等所有資料，確定要匯入嗎？')){ event.target.value=''; return; }
+    if(!confirm('匯入將覆蓋目前的場次、隊員、出席等資料，確定要匯入嗎？')){ event.target.value=''; return; }
+    if(!d.mt)d.mt=matters; if(!d.pl)d.pl=polls; // 舊備份沒有事項和意願調查，保留目前的
     fromCloudData(d);
     save(); document.getElementById('importModal').style.display='none';
     toast('✅ 匯入成功！已同步到雲端'); renderCur();
@@ -3329,7 +3347,8 @@ function doImport(){
   try{
     const d=JSON.parse(document.getElementById('importTxt').value.trim());
     if(!d.s)throw 0;
-    if(!confirm('匯入將覆蓋目前的場次、隊員、出席等所有資料，確定要匯入嗎？'))return;
+    if(!confirm('匯入將覆蓋目前的場次、隊員、出席等資料，確定要匯入嗎？'))return;
+    if(!d.mt)d.mt=matters; if(!d.pl)d.pl=polls; // 舊備份沒有事項和意願調查，保留目前的
     fromCloudData(d);
     save(); document.getElementById('importModal').style.display='none';
     toast('✅ 匯入成功！已同步到雲端'); renderCur();
