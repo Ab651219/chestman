@@ -434,26 +434,15 @@ body{font-family:'Noto Sans TC',sans-serif;background:var(--bg);color:var(--text
 <!-- 收據 Modal -->
 <div class="overlay" id="rpModal" style="display:none">
   <div class="modal">
-    <div class="modal-title">🧾 開立收據</div>
-    <div id="rpForm">
-      <div id="rpInfo" style="font-size:13px;color:var(--text2);line-height:1.8;margin-bottom:12px"></div>
-      <div class="ig"><label class="lbl" id="rpToLbl">繳款人</label><input class="inp" id="rpTo" maxlength="40" style="font-size:16px"></div>
-      <div class="ig"><label class="lbl">事由</label><input class="inp" id="rpWhy" maxlength="50" style="font-size:16px"></div>
-      <div class="ig"><label class="lbl">經手人</label><input class="inp" id="rpBy" maxlength="20" placeholder="開立人姓名" style="font-size:16px"></div>
-      <div class="m-btns">
-        <button class="m-cancel" onclick="rpClose()">取消</button>
-        <button class="m-ok" id="rpGo" onclick="rpMake()">產生收據</button>
-      </div>
-    </div>
-    <div id="rpView" style="display:none">
+    <div class="modal-title">🧾 收據預覽</div>
+    <div>
       <img id="rpImg" alt="收據預覽" style="width:100%;border:1px solid var(--border);border-radius:6px;display:block;margin-bottom:12px">
       <div class="m-btns">
         <button class="m-ok" onclick="rpSend('png')">分享圖片</button>
         <button class="m-ok" onclick="rpSend('pdf')">分享 PDF</button>
       </div>
       <div class="m-btns" style="margin-top:8px">
-        <button class="m-cancel" onclick="rpBack()">修改內容</button>
-        <button class="m-cancel" onclick="rpClose()">關閉</button>
+        <button class="m-cancel" onclick="rpClose()">返回修改</button>
       </div>
     </div>
   </div>
@@ -3548,10 +3537,10 @@ function openGearCfm(id){
   document.getElementById('gearCfmModal').style.display='flex';
 }
 function setGS(s){_gStat=s;['p','y'].forEach(k=>document.getElementById('gs-'+k)?.classList.remove('sel'));const m={pending:'p',paid:'y'};document.getElementById('gs-'+(m[s]||'y'))?.classList.add('sel');}
-// 自動入帳：同一筆只會覆蓋不會重複；金額沒變時保留已開的收據
+// 自動入帳：同一筆只會覆蓋不會重複
 function _txPut(o){
-  const i=transactions.findIndex(t=>t.id===o.id),old=transactions[i];
-  o.cfm=Date.now();if(old&&old.rcp&&old.amount===o.amount)o.rcp=old.rcp;
+  const i=transactions.findIndex(t=>t.id===o.id);
+  o.cfm=Date.now();
   if(i>=0)transactions[i]=o;else transactions.push(o);
 }
 // 確認收款時記一筆收入；同一筆訂單重複確認只會覆蓋，不會重複入帳
@@ -3805,57 +3794,48 @@ function renderTxn(){
   return h;
 }
 function delTxn(id){if(!confirm('確定刪除？'))return;transactions=transactions.filter(t=>t.id!==id);save();renderTreasurer();}
-// ─── 收據：隊費、贊助 ─────────────────────────────────────────────
-const _rpOk=t=>t.type==='income'&&(t.cat==='隊費'||t.cat==='捐贈/贊助');
+// ─── 收據：有人需要時才填表開立，不留紀錄、不影響收支 ──────────────
+let _rpFee=true,_rpCv=null,_rpName='',_rpBusy=false;
+let rCalY,rCalM,rCalSel;
+const _rpWhy=()=>_rpFee?periodLbl(defaultFeePeriod()).replace(/^(\d{4}) /,'$1 年')+'隊費':'贊助龍舟隊經費';
 function renderReceipt(){
-  const l=transactions.filter(_rpOk).sort((a,b)=>_rpDate(b).localeCompare(_rpDate(a)));
-  let h=`<div style="font-size:12px;color:var(--text2);line-height:1.7;margin-bottom:10px">總務確認入帳的隊費，以及收支裡的「捐贈/贊助」，都可以在這裡開收據</div>`;
-  if(!l.length)return h+'<div class="card" style="text-align:center;color:var(--text2);padding:24px;font-size:13px">目前沒有可開收據的款項</div>';
-  h+=`<input class="inp" id="rpFind" placeholder="🔍 輸入姓名或贊助者" oninput="rpFilter()" style="font-size:16px;margin-bottom:10px"><div id="rpList">`;
-  return h+l.map(t=>{const p=String(t.id).startsWith('fee__')?(String(t.id).slice(5).split('__')[1]||'').replace('-',' '):'';
-    return `<div class="item-row" data-q="${afEsc(_normName((t.desc||'')+((t.rcp||{}).to||'')))}"><div style="flex:1;min-width:0"><div class="item-name">${afEsc(t.desc||t.cat)}</div>
-      <span class="item-sub">${t.cat==='隊費'?'隊費 '+afEsc(p):'贊助'}　${afEsc(_rpDate(t))}</span>${t.rcp?`<span class="item-sub" style="color:var(--green)">✅ 已開立 ${afEsc(t.rcp.d||'')}</span>`:''}</div>
-      <div style="font-size:15px;font-weight:900;color:var(--accent)">$${(t.amount||0).toLocaleString()}</div>
-      <button onclick="rpOpen('${afEsc(t.id)}')" style="background:${t.rcp?'#fff':'var(--accent)'};color:${t.rcp?'var(--accent)':'#fff'};border:1.5px solid var(--accent);border-radius:8px;padding:9px 12px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap">${t.rcp?'重開':'開立'}</button></div>`;}).join('')+'</div>';
-}
-function rpFilter(){const q=_normName(document.getElementById('rpFind').value);document.querySelectorAll('#rpList>div').forEach(e=>{e.style.display=e.dataset.q.includes(q)?'':'none';});}
-let _rpId=null,_rpCv=null,_rpName='',_rpBusy=false;
-function _rpDate(t){ // 隊費用實際轉帳日，其他用收支日期
-  const f=String(t.id).startsWith('fee__')?fees[String(t.id).slice(5)]:null;
-  return (f&&f.paid&&f.transferDate)||t.date||'';
-}
-function rpOpen(id){
-  const t=transactions.find(t=>t.id===id);if(!t)return;
-  const $=i=>document.getElementById(i),fee=t.cat==='隊費',o=t.rcp||{};
-  const p=String(id).startsWith('fee__')?(id.slice(5).split('__')[1]||''):'';
+  _rpFee=true;const t=todayISO(),[y,m,d]=t.split('-').map(Number);rCalY=y;rCalM=m-1;rCalSel={y,m:m-1,d};
   let by='';try{by=localStorage.getItem('rp_by')||'';}catch(e){}
-  _rpId=id;
-  $('rpInfo').innerHTML=`<b style="font-size:18px;color:var(--accent)">$${(t.amount||0).toLocaleString()}</b><br>收款日期 ${afEsc(_rpDate(t)||'未填')}${o.d?`<br>${afEsc(o.d)} 已開立過`:''}`;
-  $('rpToLbl').textContent=fee?'繳款人':'贊助者（個人或公司名稱）';
-  $('rpTo').value=o.to||t.desc||'';
-  $('rpWhy').value=o.why||(fee?(p?periodLbl(p).replace(/^(\d{4}) /,'$1 年')+'隊費':'龍舟隊隊費'):'贊助龍舟隊經費');
-  $('rpBy').value=o.by||by;
-  rpBack();$('rpModal').style.display='flex';
+  return `<div class="add-form">
+    <div class="ig"><label class="lbl">類型</label><div class="rbg">
+      <button class="rb sel" id="rp-fee" onclick="rpType(true)">隊費</button><button class="rb" id="rp-don" onclick="rpType(false)">贊助</button></div></div>
+    <div class="ig"><label class="lbl" id="rpToLbl">繳款人</label><input class="inp" id="rpTo" maxlength="40" placeholder="收據上的名稱" style="font-size:16px"></div>
+    <div class="ig"><label class="lbl">金額（元）</label><input class="inp" type="number" inputmode="numeric" id="rpAmt" min="1" value="${feeAmt}" style="font-size:16px"></div>
+    <div class="ig"><label class="lbl">事由</label><input class="inp" id="rpWhy" maxlength="50" value="${afEsc(_rpWhy())}" style="font-size:16px"></div>
+    <div class="ig"><label class="lbl">收款日期</label><div class="cal-wrap">
+      <input class="inp cal-input" id="rpDate" readonly onclick="toggleRCal()" value="${t}" style="font-size:16px">
+      <div class="cal-popup hidden" id="rCal"><div class="cal-nav"><button class="cal-nav-btn" onclick="rCalNav(-1)">‹</button><span class="cal-month-lbl" id="rCalLbl"></span><button class="cal-nav-btn" onclick="rCalNav(1)">›</button></div>
+        <div class="cal-grid" id="rCalDows"></div><div class="cal-grid" id="rCalDays"></div></div></div></div>
+    <div class="ig"><label class="lbl">經手人</label><input class="inp" id="rpBy" maxlength="20" placeholder="開立人姓名" value="${afEsc(by)}" style="font-size:16px"></div>
+    <button class="add-btn" id="rpGo" onclick="rpMake()">產生收據</button></div>`;
 }
-function rpBack(){document.getElementById('rpForm').style.display='block';document.getElementById('rpView').style.display='none';}
+function rpType(fee){
+  if(_rpFee===fee)return;_rpFee=fee;_bodyDirty=true;const $=i=>document.getElementById(i);
+  $('rp-fee').classList.toggle('sel',fee);$('rp-don').classList.toggle('sel',!fee);
+  $('rpToLbl').textContent=fee?'繳款人':'贊助者（個人或公司名稱）';$('rpAmt').value=fee?feeAmt:'';$('rpWhy').value=_rpWhy();
+}
+const _rCal=()=>renderCal('rCal','rCalLbl','rCalDows','rCalDays',rCalY,rCalM,rCalSel,pickRDay);
+function toggleRCal(){const p=document.getElementById('rCal');_bodyDirty=true;if(p.classList.contains('hidden')){_rCal();p.classList.remove('hidden');}else p.classList.add('hidden');}
+function rCalNav(d){rCalM+=d;if(rCalM>11){rCalM=0;rCalY++;}if(rCalM<0){rCalM=11;rCalY--;}_rCal();}
+function pickRDay(d){rCalSel={y:rCalY,m:rCalM,d};document.getElementById('rpDate').value=`${rCalY}-${String(rCalM+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;document.getElementById('rCal').classList.add('hidden');}
 function rpClose(){document.getElementById('rpModal').style.display='none';_rpCv=null;}
 async function rpMake(){
-  const v=i=>_clean(document.getElementById(i).value.trim()),to=v('rpTo'),why=v('rpWhy'),by=v('rpBy');
-  if(!to){toast('請填繳款人或贊助者');return;}
+  const v=i=>_clean(document.getElementById(i).value.trim()),to=v('rpTo'),why=v('rpWhy'),by=v('rpBy'),amount=Number(v('rpAmt'));
+  if(!to){toast(_rpFee?'請填繳款人':'請填贊助者');return;}
+  if(!Number.isInteger(amount)||amount<1||amount>99999999){toast('請填正確的金額');return;}
   if(!why){toast('請填事由');return;}
   if(!by){toast('請填經手人');return;}
-  if(_rpBusy)return;_rpBusy=true;const b=document.getElementById('rpGo');b.disabled=true;b.textContent='產生中…';
+  if(_rpBusy)return;_rpBusy=true;_bodyDirty=true;const b=document.getElementById('rpGo');b.disabled=true;b.textContent='產生中…';
   try{
-    if(!await syncFresh()){toast('⚠️ 連線失敗，請再按一次');return;}
-    const t=transactions.find(t=>t.id===_rpId);
-    if(!t||!_rpOk(t)){toast('這筆收支已被刪除或變更');rpClose();renderCaptain();return;}
-    const o=t.rcp||{};
-    t.rcp={d:o.d||todayISO(),to,why,by};
     try{localStorage.setItem('rp_by',by);}catch(e){}
-    save();renderCaptain();
-    _rpCv=await _rpCanvas(t);_rpName=`收據_${to}_${why}`.replace(/[\\\/:*?"<>|\s]/g,'_');
+    _rpCv=await _rpCanvas({fee:_rpFee,to,amount,why,by,date:v('rpDate'),d:todayISO()});_rpName=`收據_${to}_${why}`.replace(/[\\\/:*?"<>|\s]/g,'_');
     document.getElementById('rpImg').src=_rpCv.toDataURL('image/png');
-    document.getElementById('rpForm').style.display='none';document.getElementById('rpView').style.display='block';
+    document.getElementById('rpModal').style.display='flex';
   }catch(e){toast('產生收據失敗，請再按一次');}
   finally{_rpBusy=false;b.disabled=false;b.textContent='產生收據';}
 }
@@ -3878,10 +3858,10 @@ function _rpCap(n){ // 國字大寫金額
   return r;
 }
 const _rpDay=d=>{const a=String(d).split('-');return a.length===3?`${a[0]} 年 ${+a[1]} 月 ${+a[2]} 日`:(d||'');};
-async function _rpCanvas(t){
-  const o=t.rcp,fee=t.cat==='隊費',W=1600,H=1130,L=130,R=W-130,c=document.createElement('canvas');c.width=W;c.height=H;
+async function _rpCanvas(o){
+  const fee=o.fee,W=1600,H=1130,L=130,R=W-130,c=document.createElement('canvas');c.width=W;c.height=H;
   const x=c.getContext('2d'),F='"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif',deep='#11616b',ink='#123c40',sub='#46696c',line='#a9d3cd';
-  const rows=[[fee?'繳款人':'贊助者',o.to],['金額',`新臺幣 ${_rpCap(t.amount)}元整`],['事由',o.why],['收款日期',_rpDay(_rpDate(t))]];
+  const rows=[[fee?'繳款人':'贊助者',o.to],['金額',`新臺幣 ${_rpCap(o.amount)}元整`],['事由',o.why],['收款日期',_rpDay(o.date)]];
   const all='胸腔戰士龍舟隊收據開立日期經手人本為證明非統一發票亦不作捐贈抵稅憑茲到下列款項感謝您的支持，。：'+rows.flat().join('')+o.by+_rpDay(o.d);
   try{await Promise.race([Promise.all([500,700,900].map(w=>document.fonts.load(`${w} 40px "Noto Sans TC"`,all)).concat(document.fonts.load('900 60px "Noto Serif TC"','胸腔戰士龍舟隊'))),new Promise(r=>setTimeout(r,4000))]);}catch(e){}
   const T=(s,px,py,size,w,col,al,max)=>{x.textAlign=al||'left';x.fillStyle=col||ink;x.font=`${w} ${size}px ${F}`;while(max&&size>22&&x.measureText(s).width>max){size-=2;x.font=`${w} ${size}px ${F}`;}x.fillText(s,px,py);};
@@ -3903,7 +3883,7 @@ async function _rpCanvas(t){
   rows.forEach(([k,v],i)=>{
     const y=y0+rh*(i+.5)+2,m=i===1;T(k,L+lw/2,y,34,700,deep,'center');
     T(v,L+lw+36,y,m?42:40,m?900:700,ink,'left',R-L-lw-72-(m?300:0));
-    if(m)T('NT$ '+(t.amount||0).toLocaleString('en-US'),R-36,y,46,900,deep,'right',280);
+    if(m)T('NT$ '+o.amount.toLocaleString('en-US'),R-36,y,46,900,deep,'right',280);
   });
   T('經手人',L,890,34,700,sub);T(o.by,L+140,888,42,700,ink,'left',430);
   x.strokeStyle=sub;x.lineWidth=2;x.beginPath();x.moveTo(L+124,926);x.lineTo(L+600,926);x.stroke();
@@ -4411,7 +4391,7 @@ function purgeOldRecords(){
 function initApp(){
   document.getElementById('loadingMsg').textContent='載入資料中...';
   document.addEventListener('click',e=>{
-    ['bCal','fCal','tCal','selfCal','pgCal','gCal'].forEach(id=>{
+    ['bCal','fCal','tCal','selfCal','pgCal','gCal','rCal'].forEach(id=>{
       const p=document.getElementById(id);
       if(!p||p.classList.contains('hidden'))return;
       if(!p.closest('.cal-wrap')?.contains(e.target))p.classList.add('hidden');
